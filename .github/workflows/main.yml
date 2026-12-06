@@ -1,50 +1,36 @@
-name: Build
-
-on:
-  workflow_dispatch:
-  push:
-
-jobs:
-  build:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: 21
-
-      - name: Unpack base + patch
+      - name: Unpack base + patches
         run: |
           set -e
           rm -rf work && mkdir work
-          # 1) базовые исходники (с gradlew, build.gradle и т.д.)
-          unzip -q base/rzhaka-visuals-source_1.5.zip -d work
-          # 2) патч поверх, с заменой файлов
-          unzip -qo patch/rzhaka-visuals-source_1_5.zip -d work
+          echo "ZIP-файлы в репозитории:"
+          find . -name '*.zip' -not -path './work/*' -not -path './.git/*'
+
+          BASE=""; PATCHES=()
+          while IFS= read -r z; do
+            if unzip -l "$z" | grep -qE '(^|[ /])gradlew$'; then
+              BASE="$z"
+            else
+              PATCHES+=("$z")
+            fi
+          done < <(find . -name '*.zip' -not -path './work/*' -not -path './.git/*' | sort)
+
+          if [ -z "$BASE" ]; then
+            echo "::error::Не найден zip с gradlew (базовый проект). Закоммить полный rzhaka-visuals-source_1.5.zip."
+            exit 1
+          fi
+
+          echo "Base: $BASE"
+          unzip -q "$BASE" -d work
+          for p in "${PATCHES[@]}"; do
+            echo "Patch: $p"
+            unzip -qo "$p" -d work
+          done
 
       - name: Find project root
         id: root
         run: |
           set -e
           G=$(find work -maxdepth 3 -name gradlew -type f | head -n1)
-          if [ -z "$G" ]; then
-            echo "gradlew не найден. Содержимое work:"
-            find work -maxdepth 3 | head -50
-            exit 1
-          fi
-          DIR=$(dirname "$G")
+          [ -n "$G" ] || { echo "::error::gradlew не найден"; find work -maxdepth 3 | head -50; exit 1; }
           chmod +x "$G"
-          echo "dir=$DIR" >> "$GITHUB_OUTPUT"
-
-      - uses: gradle/actions/setup-gradle@v4
-
-      - name: Build
-        working-directory: ${{ steps.root.outputs.dir }}
-        run: ./gradlew build --no-daemon
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: rzhaka-visuals
-          path: ${{ steps.root.outputs.dir }}/build/libs/*.jar
+          echo "dir=$(dirname "$G")" >> "$GITHUB_OUTPUT"
